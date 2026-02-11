@@ -1,0 +1,7 @@
+[project]
+name = "dhcp-loadtest-wsl2"
+version = "0.1.0"
+description = "DHCP load test automation for WSL2"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []

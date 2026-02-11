@@ -1,0 +1,41 @@
+#cloud-config
+
+package_update: true
+packages:
+  - iperf3
+  - isc-dhcp-client
+  - jq
+
+write_files:
+  - path: /usr/local/bin/run_test.sh
+    permissions: '0755'
+    owner: root:root
+    content: |
+      {{RUN_TEST_SH}}
+  - path: /etc/systemd/system/dhcpbench.service
+    permissions: '0644'
+    owner: root:root
+    content: |
+      [Unit]
+      Description=DHCP bench
+      Wants=network-online.target
+      After=network-online.target
+
+      [Service]
+      Type=oneshot
+      Environment=LEASES_PER_VM={{LEASES_PER_VM}}
+      Environment=IPERF_SAMPLES={{IPERF_SAMPLES}}
+      Environment=IPERF_SERVER={{IPERF_SERVER}}
+      Environment=IPERF_TIME_SEC={{IPERF_TIME_SEC}}
+      Environment=DHCLIENT_TIMEOUT_SEC=15
+      Environment=POWER_OFF=1
+      ExecStart=/usr/local/bin/run_test.sh
+      StandardOutput=journal+console
+      StandardError=journal+console
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [ systemctl, daemon-reload ]
+  - [ systemctl, enable, --now, dhcpbench.service ]

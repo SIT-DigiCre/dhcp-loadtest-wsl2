@@ -64,11 +64,19 @@ def aggregate_vm(vm: str, obj: dict[str, Any]) -> VmAgg:
     requested = int(obj.get("leases_requested") or len(dhcp))
     ok_entries = [e for e in dhcp if e.get("ok") is True]
     ok = len(ok_entries)
-    dhcp_ms = [
-        float(e.get("dhcp_ms")) for e in ok_entries if e.get("dhcp_ms") is not None
-    ]
+    dhcp_ms = []
+    for e in ok_entries:
+        ms = e.get("dhcp_ms")
+        if ms is None:
+            ms = e.get("duration_ms")
+        if ms is not None:
+            dhcp_ms.append(float(ms))
 
-    iperf = obj.get("iperf") or []
+    iperf_raw = obj.get("iperf") or []
+    iperf: list[dict[str, Any]] = []
+    if isinstance(iperf_raw, list):
+        iperf = iperf_raw
+
     iperf_bps = [
         float(e.get("bits_per_second"))
         for e in iperf

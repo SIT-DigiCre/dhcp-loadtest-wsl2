@@ -176,3 +176,57 @@ NOTE: /dev/kvm exists but current user cannot open it.
 sudo usermod -aG kvm $USER
 newgrp kvm
 ```
+## 外部DHCPサーバーの負荷試験（EXTERNAL_DHCP_MODE）
+
+デフォルトでは内部の dnsmasq に対してテストしますが、**ホストネットワーク上の既存DHCPサーバー**に対して負荷試験を行うことも可能です。
+
+### ⚠️ 警告
+
+**この機能は本番ネットワークに影響を与える可能性があります！**
+
+- VMがホストネットワークに直接接続されます
+- ホストネットワークのDHCPサーバーに大量のリクエストが送信されます
+- 実行前にネットワーク管理者の許可を得てください
+- テスト用の隔離されたネットワークでの使用を推奨します
+
+### 使い方
+
+1) ホストネットワークのインターフェース名を確認:
+
+```bash
+ip link show
+# 例: eth0, wlan0, enp0s3 など
+```
+
+2) 外部モードでスモークテスト（2VM、少量リース）:
+
+```bash
+cd dhcp-loadtest-wsl2
+make ext-smoke COUNT=2 LEASES_PER_VM=5 IPERF_SAMPLES=1 TIMEOUT_SEC=600 EXTERNAL_DHCP_IFACE=eth0
+```
+
+3) 本格テスト:
+
+```bash
+cd dhcp-loadtest-wsl2
+make ext-smoke COUNT=10 LEASES_PER_VM=30 IPERF_SAMPLES=3 TIMEOUT_SEC=900 EXTERNAL_DHCP_IFACE=eth0
+```
+
+### 手動ステップ実行
+
+```bash
+# セットアップ（ブリッジ作成とホストネットワーク接続）
+sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=eth0 ./host/setup_testnet.sh
+
+# VM実行
+EXTERNAL_DHCP_MODE=1 uv run python host/run_vms.py --count 2 --leases-per-vm 5 --iperf-samples 1 --timeout-sec 600 --clean
+
+# 片付け
+sudo ./host/teardown_testnet.sh
+```
+
+### 外部モードの制約
+
+- iperf3 スループットテストはスキップされます（内部サーバーが無いため）
+- Plan B（netns内クライアント）は外部モードに対応していません
+- NAT設定は無視されます（ホストネットワークに直接接続するため）

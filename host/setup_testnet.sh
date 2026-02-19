@@ -7,13 +7,23 @@ source "${SCRIPT_DIR}/common.sh"
 
 require_root
 
-for cmd in ip dnsmasq iperf3; do
-  if ! command -v "${cmd}" >/dev/null 2>&1; then
-    log "ERROR: missing command: ${cmd}"
-    log "Install (Ubuntu): sudo apt-get install -y dnsmasq iperf3 iproute2"
-    exit 2
-  fi
-done
+if [[ "${EXTERNAL_DHCP_MODE}" == "1" ]]; then
+  for cmd in ip; do
+    if ! command -v "${cmd}" >/dev/null 2>&1; then
+      log "ERROR: missing command: ${cmd}"
+      log "Install (Ubuntu): sudo apt-get install -y iproute2"
+      exit 2
+    fi
+  done
+else
+  for cmd in ip dnsmasq iperf3; do
+    if ! command -v "${cmd}" >/dev/null 2>&1; then
+      log "ERROR: missing command: ${cmd}"
+      log "Install (Ubuntu): sudo apt-get install -y dnsmasq iperf3 iproute2"
+      exit 2
+    fi
+  done
+fi
 
 TESTNET_ENABLE_NAT="${TESTNET_ENABLE_NAT:-1}"
 NAT_STATE_FILE="${OUT_DIR}/nat.state"
@@ -34,7 +44,14 @@ if [[ -n "${SUDO_USER:-}" ]]; then
     chown "${SUDO_USER}" "${OUT_DIR}" || true
   fi
 fi
-log "Setting up testnet: ns=${NS_NAME} br=${BR_NAME} subnet=${SUBNET_CIDR}"
+
+if [[ "${EXTERNAL_DHCP_MODE}" == "1" ]]; then
+  log "Setting up EXTERNAL DHCP mode: br=${EXTERNAL_BR_NAME} iface=${EXTERNAL_DHCP_IFACE}"
+  log "WARNING: This will connect VMs to host network ${EXTERNAL_DHCP_IFACE}"
+  log "WARNING: VMs will send DHCP requests to the network's existing DHCP server"
+else
+  log "Setting up testnet: ns=${NS_NAME} br=${BR_NAME} subnet=${SUBNET_CIDR}"
+fi
 
 if [[ "${TESTNET_ENABLE_NAT}" == "1" ]]; then
   if ! command -v iptables >/dev/null 2>&1; then
@@ -43,6 +60,45 @@ if [[ "${TESTNET_ENABLE_NAT}" == "1" ]]; then
     log "Or re-run with: TESTNET_ENABLE_NAT=0 sudo ${SCRIPT_DIR}/setup_testnet.sh"
     exit 2
   fi
+fi
+
+if [[ "${EXTERNAL_DHCP_MODE}" == "1" ]]; then
+  # External mode: create bridge on host and connect to physical interface
+  if ip link show "${EXTERNAL_BR_NAME}" >/dev/null 2>&1; then
+    log "ERROR: bridge ${EXTERNAL_BR_NAME} already exists. Run teardown first: sudo ${SCRIPT_DIR}/teardown_testnet.sh"
+    exit 1
+  fi
+
+  # Verify host interface exists
+  if ! ip link show "${EXTERNAL_DHCP_IFACE}" >/dev/null 2>&1; then
+    log "ERROR: interface ${EXTERNAL_DHCP_IFACE} not found"
+    log "Set EXTERNAL_DHCP_IFACE to your network interface (e.g., eth0, wlan0)"
+    exit 2
+  fi
+
+  log "Creating bridge ${EXTERNAL_BR_NAME} for external DHCP mode"
+  
+  # Create bridge with optimal settings for L2 forwarding
+  ip link add "${EXTERNAL_BR_NAME}" type bridge
+  ip link set "${EXTERNAL_BR_NAME}" type bridge stp_state 0 forward_delay 0
+  ip link set "${EXTERNAL_BR_NAME}" up
+  
+  # Add physical interface to bridge and enable promiscuous mode
+  ip link set "${EXTERNAL_DHCP_IFACE}" master "${EXTERNAL_BR_NAME}"
+  ip link set "${EXTERNAL_DHCP_IFACE}" promisc on
+  ip link set "${EXTERNAL_DHCP_IFACE}" up
+  
+  log "Bridge ${EXTERNAL_BR_NAME} created, attached ${EXTERNAL_DHCP_IFACE} (promisc mode)"
+  log "VMs will connect to this bridge and access host network"
+
+  # Save state for teardown
+  {
+    echo "EXTERNAL_BR_NAME=${EXTERNAL_BR_NAME}"
+    echo "EXTERNAL_DHCP_IFACE=${EXTERNAL_DHCP_IFACE}"
+  } >"${EXTERNAL_STATE_FILE}"
+
+  log "External DHCP mode setup complete (no dnsmasq, no iperf3)"
+  exit 0
 fi
 
 if netns_exists; then

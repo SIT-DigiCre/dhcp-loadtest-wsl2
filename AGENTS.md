@@ -4,6 +4,7 @@
 - このファイルは、`dhcp-loadtest-wsl2` で作業するコーディングエージェント向けの運用ガイドです。
 - 本リポジトリは、WSL2 上で QEMU VM を使った DHCP 負荷試験を自動化します。
 - KVM が使えない場合に備え、netns 内クライアント生成の Plan B も提供します。
+- さらに、**外部DHCPモード (EXTERNAL_DHCP_MODE)** で、ホストネットワーク上の既存DHCPサーバーに対する負荷試験も可能です。
 - 主な実装言語は Python / Bash / cloud-init YAML です。
 - 現状はユニットテスト群ではなく、スモーク/E2E 実行が検証の中心です。
 
@@ -45,6 +46,7 @@ make smoke COUNT=2 LEASES_PER_VM=5 IPERF_SAMPLES=1 TIMEOUT_SEC=900
 make planb CLIENTS=300 TIMEOUT_SEC=300
 make planb-smoke CLIENTS=300 TIMEOUT_SEC=300
 make smoke NAT=0
+make ext-smoke COUNT=2 LEASES_PER_VM=5 IPERF_SAMPLES=1 TIMEOUT_SEC=600 EXTERNAL_DHCP_IFACE=eth0
 ```
 
 ## テストコマンド
@@ -61,6 +63,10 @@ uv run python host/collect_results.py --out out
 - 最速の VM 単体ケース（推奨）:
 ```bash
 make smoke COUNT=1 LEASES_PER_VM=1 IPERF_SAMPLES=1 TIMEOUT_SEC=300
+```
+- 外部DHCPモードの最小テスト:
+```bash
+make ext-smoke COUNT=1 LEASES_PER_VM=1 IPERF_SAMPLES=1 TIMEOUT_SEC=300 EXTERNAL_DHCP_IFACE=eth0
 ```
 - 手動ライフサイクルで 1VM 実行:
 ```bash
@@ -138,6 +144,18 @@ shellcheck host/*.sh guest/run_test.sh
 - `RESULT_JSON_BEGIN` / `RESULT_JSON_END` は host 側パーサ依存のため必須です。
 - `out/summary.md`, `out/summary.json`, `out/vmXX/result.json` の出力契約を維持します。
 - `out/` 生成物や `images/` の巨大バイナリはコミットしません。
+
+## 外部DHCPモード (EXTERNAL_DHCP_MODE)
+- 環境変数 `EXTERNAL_DHCP_MODE=1` で有効化します。
+- 環境変数 `EXTERNAL_DHCP_IFACE` でホスト側のネットワークインターフェース（例: eth0, wlan0）を指定します。
+- このモードでは:
+  - network namespace (`ns_testnet`) を作成せず、ホスト上に直接ブリッジ (`br-dhcptest`) を作成します。
+  - 内部の dnsmasq と iperf3 サーバーを起動しません。
+  - VM の tap インターフェースをホスト上で作成し、`br-dhcptest` に接続します。
+  - VMはホストネットワーク上の既存DHCPサーバーに対してリクエストを送信します。
+- 主な使用例: 実環境のDHCPサーバーに対する負荷試験。
+- 注意: 本番ネットワークへの影響を考慮し、テスト環境での使用を推奨します。
+- Plan B（netns内クライアント）は外部モードに対応していません。
 
 ## エージェント作業チェックリスト
 - 変更は最小差分・目的集中で行い、既存挙動を不必要に変えません。

@@ -79,6 +79,39 @@ if [[ -f "${NAT_STATE_FILE}" ]]; then
   teardown_nat
 fi
 
+# External DHCP mode teardown
+EXTERNAL_STATE_FILE="${OUT_DIR}/external_dhcp.state"
+if [[ -f "${EXTERNAL_STATE_FILE}" ]]; then
+  log "Tearing down EXTERNAL DHCP mode"
+  
+  EXTERNAL_BR_NAME=""
+  EXTERNAL_DHCP_IFACE=""
+  while IFS= read -r line; do
+    case "${line}" in
+      EXTERNAL_BR_NAME=*) EXTERNAL_BR_NAME="${line#EXTERNAL_BR_NAME=}" ;;
+      EXTERNAL_DHCP_IFACE=*) EXTERNAL_DHCP_IFACE="${line#EXTERNAL_DHCP_IFACE=}" ;;
+    esac
+  done <"${EXTERNAL_STATE_FILE}"
+
+  if [[ -n "${EXTERNAL_DHCP_IFACE}" ]] && ip link show "${EXTERNAL_DHCP_IFACE}" >/dev/null 2>&1; then
+    # Disable promiscuous mode and remove from bridge
+    ip link set "${EXTERNAL_DHCP_IFACE}" promisc off 2>/dev/null || true
+    if [[ -n "${EXTERNAL_BR_NAME}" ]]; then
+      ip link set "${EXTERNAL_DHCP_IFACE}" nomaster 2>/dev/null || true
+    fi
+  fi
+
+  if [[ -n "${EXTERNAL_BR_NAME}" ]] && ip link show "${EXTERNAL_BR_NAME}" >/dev/null 2>&1; then
+    ip link set "${EXTERNAL_BR_NAME}" down || true
+    ip link del "${EXTERNAL_BR_NAME}" || true
+    log "Bridge ${EXTERNAL_BR_NAME} deleted"
+  fi
+
+  rm -f "${EXTERNAL_STATE_FILE}"
+  log "External DHCP mode teardown done"
+  exit 0
+fi
+
 if netns_exists; then
   # Best-effort: kill anything still in the netns.
   for pid in $(ip netns pids "${NS_NAME}" 2>/dev/null || true); do

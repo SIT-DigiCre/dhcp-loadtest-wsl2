@@ -26,6 +26,10 @@ BR_NAME = "br0"
 IPERF_SERVER = "10.10.0.2"
 IPERF_TIME_SEC = 5
 
+# External DHCP mode
+EXTERNAL_DHCP_MODE = os.environ.get("EXTERNAL_DHCP_MODE", "0") == "1"
+EXTERNAL_BR_NAME = "br-dhcptest"
+
 
 def run(
     cmd: list[str], *, check: bool = True, capture: bool = False
@@ -149,8 +153,15 @@ def archive_previous_vm_outputs(out_dir: Path) -> None:
 def render_user_data(
     *, leases_per_vm: int, iperf_samples: int, iperf_server: str
 ) -> str:
-    tpl = (GUEST_DIR / "user-data.tpl.yaml").read_text(encoding="utf-8")
-    run_test = (GUEST_DIR / "run_test.sh").read_text(encoding="utf-8")
+    if EXTERNAL_DHCP_MODE:
+        # External mode: use simplified template (no package install, no iperf)
+        tpl = (GUEST_DIR / "user-data-simple.tpl.yaml").read_text(encoding="utf-8")
+        run_test = (GUEST_DIR / "run_test_simple.sh").read_text(encoding="utf-8")
+    else:
+        # Normal mode: full template with package install and iperf
+        tpl = (GUEST_DIR / "user-data.tpl.yaml").read_text(encoding="utf-8")
+        run_test = (GUEST_DIR / "run_test.sh").read_text(encoding="utf-8")
+    
     # Indent run_test under YAML block scalar.
     indent = "      "
     run_test_indented = "\n".join(
@@ -158,13 +169,15 @@ def render_user_data(
     )
     marker = indent + "{{RUN_TEST_SH}}"
     if marker not in tpl:
-        raise RuntimeError("user-data.tpl.yaml missing RUN_TEST_SH marker")
+        raise RuntimeError("user-data template missing RUN_TEST_SH marker")
     s = tpl
     s = s.replace(marker, run_test_indented)
     s = s.replace("{{LEASES_PER_VM}}", str(leases_per_vm))
-    s = s.replace("{{IPERF_SAMPLES}}", str(iperf_samples))
-    s = s.replace("{{IPERF_SERVER}}", str(iperf_server))
-    s = s.replace("{{IPERF_TIME_SEC}}", str(IPERF_TIME_SEC))
+    if not EXTERNAL_DHCP_MODE:
+        # These are only used in normal mode
+        s = s.replace("{{IPERF_SAMPLES}}", str(iperf_samples))
+        s = s.replace("{{IPERF_SERVER}}", str(iperf_server))
+        s = s.replace("{{IPERF_TIME_SEC}}", str(IPERF_TIME_SEC))
     return s
 
 
@@ -217,19 +230,37 @@ def create_overlay(vm_dir: Path, base_image: Path) -> Path:
 
 
 def ensure_tap(tap: str) -> None:
-    # Delete if present
-    run(sudo_ip_netns_exec(["ip", "link", "del", tap]), check=False, capture=True)
-    run(
-        sudo_ip_netns_exec(
-            ["ip", "tuntap", "add", "dev", tap, "mode", "tap", "user", current_user()]
+    """Create tap interface and attach to bridge.
+    
+    In external DHCP mode, create tap on host and attach to br-dhcptest.
+    In normal mode, create tap in netns and attach to br0.
+    """
+    if EXTERNAL_DHCP_MODE:
+        # External mode: create tap on host
+        br_name = EXTERNAL_BR_NAME
+        run(sudo_ip(["link", "del", tap]), check=False, capture=True)
+        run(sudo_ip(["tuntap", "add", "dev", tap, "mode", "tap", "user", current_user()]))
+        run(sudo_ip(["link", "set", tap, "master", br_name]))
+        run(sudo_ip(["link", "set", tap, "up"]))
+    else:
+        # Normal mode: create tap in netns
+        br_name = BR_NAME
+        run(sudo_ip_netns_exec(["ip", "link", "del", tap]), check=False, capture=True)
+        run(
+            sudo_ip_netns_exec(
+                ["ip", "tuntap", "add", "dev", tap, "mode", "tap", "user", current_user()]
+            )
         )
-    )
-    run(sudo_ip_netns_exec(["ip", "link", "set", tap, "master", BR_NAME]))
-    run(sudo_ip_netns_exec(["ip", "link", "set", tap, "up"]))
+        run(sudo_ip_netns_exec(["ip", "link", "set", tap, "master", br_name]))
+        run(sudo_ip_netns_exec(["ip", "link", "set", tap, "up"]))
 
 
 def delete_tap(tap: str) -> None:
-    run(sudo_ip_netns_exec(["ip", "link", "del", tap]), check=False)
+    """Delete tap interface (from host or netns depending on mode)."""
+    if EXTERNAL_DHCP_MODE:
+        run(sudo_ip(["link", "del", tap]), check=False)
+    else:
+        run(sudo_ip_netns_exec(["ip", "link", "del", tap]), check=False)
 
 
 def qemu_accel() -> str:
@@ -471,28 +502,41 @@ def main() -> int:
     require_cmd("qemu-img", apt_hint="qemu-utils")
     require_cmd("cloud-localds", apt_hint="cloud-image-utils")
 
-    if not netns_exists(NS_NAME):
-        print(f"ERROR: netns not found: {NS_NAME}")
-        print("Run setup first:")
-        print(f"  sudo {HOST_DIR / 'setup_testnet.sh'}")
-        return 2
+    if EXTERNAL_DHCP_MODE:
+        # External mode: check for host bridge
+        cp = run(
+            sudo_ip(["link", "show", EXTERNAL_BR_NAME]), check=False, capture=True
+        )
+        if cp.returncode != 0:
+            print(f"ERROR: bridge not found on host: {EXTERNAL_BR_NAME}")
+            print("Run setup first:")
+            print(f"  sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=<iface> {HOST_DIR / 'setup_testnet.sh'}")
+            return 2
+        print(f"External DHCP mode: using host bridge {EXTERNAL_BR_NAME}")
+    else:
+        # Normal mode: check for netns and bridge inside it
+        if not netns_exists(NS_NAME):
+            print(f"ERROR: netns not found: {NS_NAME}")
+            print("Run setup first:")
+            print(f"  sudo {HOST_DIR / 'setup_testnet.sh'}")
+            return 2
 
-    # Verify bridge exists inside the netns.
-    cp = run(
-        sudo_ip_netns_exec(["ip", "link", "show", BR_NAME]), check=False, capture=True
-    )
-    if cp.returncode != 0:
-        print(f"ERROR: bridge not found in netns: {BR_NAME}")
-        print("Run setup first:")
-        print(f"  sudo {HOST_DIR / 'setup_testnet.sh'}")
-        return 2
+        # Verify bridge exists inside the netns.
+        cp = run(
+            sudo_ip_netns_exec(["ip", "link", "show", BR_NAME]), check=False, capture=True
+        )
+        if cp.returncode != 0:
+            print(f"ERROR: bridge not found in netns: {BR_NAME}")
+            print("Run setup first:")
+            print(f"  sudo {HOST_DIR / 'setup_testnet.sh'}")
+            return 2
 
-    dns_pid = OUT_DIR / "dnsmasq.pid"
-    iperf_pid = OUT_DIR / "iperf3.pid"
-    if not dns_pid.exists():
-        print(f"WARNING: {dns_pid} not found (did you run setup_testnet.sh?)")
-    if not iperf_pid.exists():
-        print(f"WARNING: {iperf_pid} not found (did you run setup_testnet.sh?)")
+        dns_pid = OUT_DIR / "dnsmasq.pid"
+        iperf_pid = OUT_DIR / "iperf3.pid"
+        if not dns_pid.exists():
+            print(f"WARNING: {dns_pid} not found (did you run setup_testnet.sh?)")
+        if not iperf_pid.exists():
+            print(f"WARNING: {iperf_pid} not found (did you run setup_testnet.sh?)")
 
     if args.clean:
         # Only clean VM outputs/summaries. Keep dnsmasq/iperf logs/pids.
@@ -580,13 +624,20 @@ def main() -> int:
         (vm_dir / "qemu.pid").write_text("", encoding="utf-8")
 
         def build_qemu_full(qcmd: list[str]) -> list[str]:
-            if qemu_as_root:
-                return sudo_prefix() + ["ip", "netns", "exec", NS_NAME] + qcmd
-            return (
-                sudo_prefix()
-                + ["ip", "netns", "exec", NS_NAME, "sudo", "-u", current_user()]
-                + qcmd
-            )
+            if EXTERNAL_DHCP_MODE:
+                # External mode: run QEMU on host (no netns)
+                if qemu_as_root:
+                    return sudo_prefix() + qcmd
+                return qcmd
+            else:
+                # Normal mode: run QEMU inside netns
+                if qemu_as_root:
+                    return sudo_prefix() + ["ip", "netns", "exec", NS_NAME] + qcmd
+                return (
+                    sudo_prefix()
+                    + ["ip", "netns", "exec", NS_NAME, "sudo", "-u", current_user()]
+                    + qcmd
+                )
 
         start_ok = False
         start_err: str | None = None

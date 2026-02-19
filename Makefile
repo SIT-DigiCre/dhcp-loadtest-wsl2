@@ -1,4 +1,4 @@
-SHELL := /bin/bash
+SHELL := $(shell which bash)
 .SHELLFLAGS := -eu -o pipefail -c
 
 .DEFAULT_GOAL := help

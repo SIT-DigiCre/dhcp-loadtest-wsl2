@@ -20,6 +20,8 @@ NAT ?= 1
 # External DHCP mode (connect to host network instead of internal dnsmasq)
 # Set EXTERNAL_DHCP_IFACE to your host network interface (e.g., eth0, wlan0)
 EXTERNAL_DHCP_IFACE ?= eth0
+# Optionally specify iperf3 server IP (otherwise auto-discovered)
+EXTERNAL_IPERF_SERVER ?=
 
 .PHONY: help
 help:
@@ -48,6 +50,7 @@ help:
 	@echo "  CLIENTS=$(CLIENTS)"
 	@echo "  NAT=$(NAT)   (0 disables NAT uplink)"
 	@echo "  EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE)   (for ext-* targets)"
+	@echo "  EXTERNAL_IPERF_SERVER=$(EXTERNAL_IPERF_SERVER)   (for ext-* targets, optional)"
 	@echo ""
 	@echo "Outputs:"
 	@echo "  out/summary.md"
@@ -115,7 +118,7 @@ ext-setup:
 	@echo "WARNING: This will connect VMs to host network interface $(EXTERNAL_DHCP_IFACE)"
 	@echo "WARNING: VMs will send DHCP requests to your network's DHCP server"
 	@sleep 2
-	sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE) ./host/setup_testnet.sh
+	sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE) EXTERNAL_IPERF_SERVER=$(EXTERNAL_IPERF_SERVER) ./host/setup_testnet.sh
 
 .PHONY: ext-teardown
 ext-teardown:
@@ -124,7 +127,7 @@ ext-teardown:
 .PHONY: ext-reset
 ext-reset:
 	@set +e; sudo ./host/teardown_testnet.sh >/dev/null 2>&1; set -e
-	sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE) ./host/setup_testnet.sh
+	sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE) EXTERNAL_IPERF_SERVER=$(EXTERNAL_IPERF_SERVER) ./host/setup_testnet.sh
 
 .PHONY: ext-vms
 ext-vms:
@@ -145,7 +148,7 @@ ext-smoke:
 		echo "WARNING: This will connect VMs to host network interface $(EXTERNAL_DHCP_IFACE)" >&2; \
 		echo "WARNING: VMs will send DHCP requests to your network's DHCP server" >&2; \
 		sleep 2; \
-		sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE) ./host/setup_testnet.sh; \
+		sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=$(EXTERNAL_DHCP_IFACE) EXTERNAL_IPERF_SERVER=$(EXTERNAL_IPERF_SERVER) ./host/setup_testnet.sh; \
 		trap "sudo ./host/teardown_testnet.sh" EXIT; \
 		EXTERNAL_DHCP_MODE=1 $(UV) run python host/run_vms.py --count $(COUNT) --leases-per-vm $(LEASES_PER_VM) --iperf-samples $(IPERF_SAMPLES) --timeout-sec $(TIMEOUT_SEC) --clean; \
 		echo "Wrote: out/summary.md" >&2

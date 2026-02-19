@@ -153,14 +153,9 @@ def archive_previous_vm_outputs(out_dir: Path) -> None:
 def render_user_data(
     *, leases_per_vm: int, iperf_samples: int, iperf_server: str
 ) -> str:
-    if EXTERNAL_DHCP_MODE:
-        # External mode: use simplified template (no package install, no iperf)
-        tpl = (GUEST_DIR / "user-data-simple.tpl.yaml").read_text(encoding="utf-8")
-        run_test = (GUEST_DIR / "run_test_simple.sh").read_text(encoding="utf-8")
-    else:
-        # Normal mode: full template with package install and iperf
-        tpl = (GUEST_DIR / "user-data.tpl.yaml").read_text(encoding="utf-8")
-        run_test = (GUEST_DIR / "run_test.sh").read_text(encoding="utf-8")
+    # Always use full template with iperf support
+    tpl = (GUEST_DIR / "user-data.tpl.yaml").read_text(encoding="utf-8")
+    run_test = (GUEST_DIR / "run_test.sh").read_text(encoding="utf-8")
     
     # Indent run_test under YAML block scalar.
     indent = "      "
@@ -173,11 +168,9 @@ def render_user_data(
     s = tpl
     s = s.replace(marker, run_test_indented)
     s = s.replace("{{LEASES_PER_VM}}", str(leases_per_vm))
-    if not EXTERNAL_DHCP_MODE:
-        # These are only used in normal mode
-        s = s.replace("{{IPERF_SAMPLES}}", str(iperf_samples))
-        s = s.replace("{{IPERF_SERVER}}", str(iperf_server))
-        s = s.replace("{{IPERF_TIME_SEC}}", str(IPERF_TIME_SEC))
+    s = s.replace("{{IPERF_SAMPLES}}", str(iperf_samples))
+    s = s.replace("{{IPERF_SERVER}}", str(iperf_server))
+    s = s.replace("{{IPERF_TIME_SEC}}", str(IPERF_TIME_SEC))
     return s
 
 
@@ -513,7 +506,26 @@ def main() -> int:
             print(f"  sudo env EXTERNAL_DHCP_MODE=1 EXTERNAL_DHCP_IFACE=<iface> {HOST_DIR / 'setup_testnet.sh'}")
             return 2
         print(f"External DHCP mode: using host bridge {EXTERNAL_BR_NAME}")
+        
+        # Read iperf server IP from state file
+        external_state_file = OUT_DIR / "external_dhcp.state"
+        iperf_server_ip = IPERF_SERVER  # default
+        if external_state_file.exists():
+            state_content = external_state_file.read_text(encoding="utf-8")
+            for line in state_content.splitlines():
+                if line.startswith("IPERF_SERVER_IP="):
+                    discovered_ip = line.split("=", 1)[1].strip()
+                    if discovered_ip:
+                        iperf_server_ip = discovered_ip
+                        print(f"Using discovered iperf3 server: {iperf_server_ip}")
+                    else:
+                        print("WARNING: iperf3 server not found, VMs will skip iperf tests")
+                    break
+        else:
+            print(f"WARNING: state file not found: {external_state_file}")
     else:
+        # Normal mode: use default internal iperf server
+        iperf_server_ip = IPERF_SERVER
         # Normal mode: check for netns and bridge inside it
         if not netns_exists(NS_NAME):
             print(f"ERROR: netns not found: {NS_NAME}")
@@ -587,7 +599,7 @@ def main() -> int:
     user_data = render_user_data(
         leases_per_vm=args.leases_per_vm,
         iperf_samples=args.iperf_samples,
-        iperf_server=IPERF_SERVER,
+        iperf_server=iperf_server_ip,
     )
 
     vms: list[VmState] = []

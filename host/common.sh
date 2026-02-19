@@ -18,6 +18,7 @@ OUT_DIR="${ROOT_DIR}/out"
 # External DHCP mode: connect to host network instead of netns-isolated dnsmasq
 EXTERNAL_DHCP_MODE="${EXTERNAL_DHCP_MODE:-0}"
 EXTERNAL_DHCP_IFACE="${EXTERNAL_DHCP_IFACE:-eth0}"
+EXTERNAL_IPERF_SERVER="${EXTERNAL_IPERF_SERVER:-}"
 EXTERNAL_BR_NAME="br-dhcptest"
 EXTERNAL_STATE_FILE="${OUT_DIR}/external_dhcp.state"
 

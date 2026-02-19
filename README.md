@@ -225,8 +225,20 @@ EXTERNAL_DHCP_MODE=1 uv run python host/run_vms.py --count 2 --leases-per-vm 5 -
 sudo ./host/teardown_testnet.sh
 ```
 
-### 外部モードの制約
+### 外部モードの制約と機能
 
-- iperf3 スループットテストはスキップされます（内部サーバーが無いため）
+- ホストネットワークのDHCPサーバーを使用します
+- iperf3 スループットテストには、環境変数 `EXTERNAL_IPERF_SERVER` でサーバーIPの明示的な指定が必要です
+  - 指定しない場合、iperfテストをスキップします
+  - サーバーを起動する場合: `iperf3 -s`
+- Plan B（netns内クライアント）は外部モードに対応していません
+
+### 使用例
+
+```bash
+# iperf3サーバーIPを指定して実行
+make ext-smoke COUNT=2 LEASES_PER_VM=5 IPERF_SAMPLES=1 TIMEOUT_SEC=600 \
+  EXTERNAL_DHCP_IFACE=eth0 EXTERNAL_IPERF_SERVER=192.168.1.100
+```
 - Plan B（netns内クライアント）は外部モードに対応していません
 - NAT設定は無視されます（ホストネットワークに直接接続するため）

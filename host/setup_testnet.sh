@@ -91,13 +91,23 @@ if [[ "${EXTERNAL_DHCP_MODE}" == "1" ]]; then
   log "Bridge ${EXTERNAL_BR_NAME} created, attached ${EXTERNAL_DHCP_IFACE} (promisc mode)"
   log "VMs will connect to this bridge and access host network"
 
+  # Use user-specified iperf3 server IP if provided
+  IPERF_SERVER_IP="${EXTERNAL_IPERF_SERVER}"
+  if [[ -n "${IPERF_SERVER_IP}" ]]; then
+    log "Using iperf3 server at ${IPERF_SERVER_IP}"
+  else
+    log "WARNING: EXTERNAL_IPERF_SERVER not set, VMs will skip iperf tests"
+    log "Specify iperf3 server with: EXTERNAL_IPERF_SERVER=<ip>"
+  fi
+
   # Save state for teardown
   {
     echo "EXTERNAL_BR_NAME=${EXTERNAL_BR_NAME}"
     echo "EXTERNAL_DHCP_IFACE=${EXTERNAL_DHCP_IFACE}"
+    echo "IPERF_SERVER_IP=${IPERF_SERVER_IP}"
   } >"${EXTERNAL_STATE_FILE}"
 
-  log "External DHCP mode setup complete (no dnsmasq, no iperf3)"
+  log "External DHCP mode setup complete (dnsmasq: none, iperf3: ${IPERF_SERVER_IP:-none})"
   exit 0
 fi
 

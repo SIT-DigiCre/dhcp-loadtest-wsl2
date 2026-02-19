@@ -148,12 +148,16 @@ shellcheck host/*.sh guest/run_test.sh
 ## 外部DHCPモード (EXTERNAL_DHCP_MODE)
 - 環境変数 `EXTERNAL_DHCP_MODE=1` で有効化します。
 - 環境変数 `EXTERNAL_DHCP_IFACE` でホスト側のネットワークインターフェース（例: eth0, wlan0）を指定します。
+- 環境変数 `EXTERNAL_IPERF_SERVER` でiperf3サーバーIPを指定します（iperf実行時は必須）。
 - このモードでは:
   - network namespace (`ns_testnet`) を作成せず、ホスト上に直接ブリッジ (`br-dhcptest`) を作成します。
-  - 内部の dnsmasq と iperf3 サーバーを起動しません。
+  - 内部の dnsmasq は起動しません（ホストネットワークのDHCPサーバーを使用）。
+  - iperf3サーバー:
+    - `EXTERNAL_IPERF_SERVER` が設定されている場合、その値を使用します。
+    - 設定されていない場合、iperfテストをスキップします。
   - VM の tap インターフェースをホスト上で作成し、`br-dhcptest` に接続します。
   - VMはホストネットワーク上の既存DHCPサーバーに対してリクエストを送信します。
-- 主な使用例: 実環境のDHCPサーバーに対する負荷試験。
+- 主な使用例: 実環境のDHCPサーバーに対する負荷試験、同一LAN上のiperf3サーバーを用いたスループット計測。
 - 注意: 本番ネットワークへの影響を考慮し、テスト環境での使用を推奨します。
 - Plan B（netns内クライアント）は外部モードに対応していません。
 
